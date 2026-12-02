@@ -38,6 +38,20 @@ serve(async (req: Request) => {
     const { data: who } = await admin.auth.getUser(token);
     const userId = who?.user?.id ?? null;
 
+    // Collecting payment is a Support step. Mirror the app's rule server-side:
+    // ADMIN and SUPPORT may, as may any role granted "Act on any stage"
+    // (exchanges.act_any) under Users & roles. Service-role callers have no user.
+    if (userId) {
+      const { data: profile } = await admin.from('profiles').select('role').eq('id', userId).maybeSingle();
+      const role = String(profile?.role || '').toUpperCase();
+      let allowed = role === 'ADMIN' || role === 'SUPPORT';
+      if (!allowed && role) {
+        const { data: setting } = await admin.from('app_settings').select('value').eq('key', 'role_permissions').maybeSingle();
+        allowed = Array.isArray(setting?.value?.[role]) && setting.value[role].includes('exchanges.act_any');
+      }
+      if (!allowed) return json({ error: 'Your role can’t send or check payment links' }, 403);
+    }
+
     const { action, ticketId, amount, deliveryCharge } = await req.json();
     if (!ticketId) return json({ error: 'ticketId is required' }, 400);
 
