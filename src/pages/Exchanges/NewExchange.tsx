@@ -17,7 +17,7 @@ import { useProducts } from '@/hooks/useProducts';
 import { useCreateTicket } from '@/hooks/useTickets';
 import { useAppSettings } from '@/hooks/useAppData';
 import { useToast } from '@/hooks/use-toast';
-import { useExchangeActions, RAZORPAY_LINKS_URL } from '@/hooks/useExchangeActions';
+import { useExchangeActions } from '@/hooks/useExchangeActions';
 import { REQUEST_SOURCE_LABELS, type RequestSource } from '@/lib/exchangeStatus';
 import { REASON_LABELS, type ProductCatalog, type ReasonCode, type Ticket, type TicketItem } from '@/types/database';
 import { cn } from '@/lib/utils';
@@ -79,7 +79,7 @@ export default function NewExchange() {
   const { data: settings } = useAppSettings();
   const { data: products = [] } = useProducts();
   const create = useCreateTicket();
-  const { settlePayment, markLinkSent } = useExchangeActions();
+  const { settlePayment, sendPaymentLink } = useExchangeActions();
 
   // 1 · Request
   const [source, setSource] = useState<RequestSource | null>(null);
@@ -160,6 +160,9 @@ export default function NewExchange() {
   const returnValue = returnItems.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0);
   const exchangeValue = exchangeItems.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0);
   const net = exchangeValue - returnValue + deliveryCharge;
+  // A link only makes sense when the customer owes something.
+  const canLink = net >= 1;
+  const payMode: Collect = collect === 'LINK' && !canLink ? 'LATER' : collect;
 
   const customerOk = !!(customer.order_id.trim() && customer.name.trim() && customer.phone.trim());
   const step1 = !!source && customerOk;
@@ -220,16 +223,27 @@ export default function NewExchange() {
         reason_notes: [reasonNotes.trim(), perItemReasons].filter(Boolean).join('\n') || undefined,
         return_items: returnItems,
         exchange_items: exchangeItems,
-        notes: [notes.trim(), collect === 'PAID' && paidRef ? `Payment reference: ${paidRef}` : '', fulfil].filter(Boolean).join('\n') || undefined,
+        notes: [notes.trim(), payMode === 'PAID' && paidRef ? `Payment reference: ${paidRef}` : '', fulfil].filter(Boolean).join('\n') || undefined,
         request_source: source!,
         request_ref: ref.trim() || undefined,
         request_received_at: receivedAt ? new Date(receivedAt).toISOString() : undefined,
         delivery_charge: deliveryCharge,
       });
       const created = { ...ticket, return_items: returnItems, exchange_items: exchangeItems, delivery_charge: deliveryCharge, reason_code: firstReason } as Ticket;
-      if (collect === 'PAID') await settlePayment(created);
-      if (collect === 'LINK') { await markLinkSent(created); window.open(RAZORPAY_LINKS_URL, '_blank', 'noopener'); }
-      toast({ title: `Exchange #${customer.order_id} lodged`, description: collect === 'PAID' ? 'Payment recorded · sent to the warehouse.' : collect === 'LINK' ? 'Create the payment link in Razorpay (opened in a new tab).' : 'Waiting on payment.' });
+      if (payMode === 'PAID') await settlePayment(created);
+      let linkNote = '';
+      if (payMode === 'LINK') {
+        try {
+          const link = await sendPaymentLink(created, net, deliveryCharge);
+          linkNote = `Payment link for ${formatINR(link.amount)} sent to the customer by SMS${customer.email.trim() ? ' and email' : ''}.`;
+        } catch (e) {
+          // The exchange is saved; the link can be sent again from the exchange page.
+          toast({ title: `Exchange #${customer.order_id} lodged, but the payment link wasn’t sent`, description: `${(e as Error).message}. Use “Send payment link” on the exchange to try again.`, variant: 'destructive' });
+          navigate(`/exchanges/${ticket.id}`, { replace: true });
+          return;
+        }
+      }
+      toast({ title: `Exchange #${customer.order_id} lodged`, description: payMode === 'PAID' ? 'Payment recorded · sent to the warehouse.' : payMode === 'LINK' ? `${linkNote} It moves to the warehouse once paid.` : 'Waiting on payment.' });
       navigate(`/exchanges/${ticket.id}`, { replace: true });
     } catch (e) {
       toast({ title: 'Couldn’t lodge the exchange', description: (e as Error).message, variant: 'destructive' });
@@ -255,18 +269,22 @@ export default function NewExchange() {
 
       <p className="mt-4 mb-2 text-xs font-medium text-muted-foreground">Payment</p>
       <div className="space-y-2" role="radiogroup">
-        {([['LINK', 'Send a payment link', 'Opens Razorpay to create the link'], ['PAID', 'Already paid', 'e.g. UPI transfer you can see'], ['LATER', 'Decide later', 'Lodge now, collect later']] as [Collect, string, string][]).map(([k, l, d]) => (
-          <button key={k} type="button" role="radio" aria-checked={collect === k} onClick={() => setCollect(k)}
-            className={cn('flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors duration-150', collect === k ? 'border-primary bg-accent' : 'border-input hover:bg-muted')}>
-            <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', collect === k ? 'border-primary' : 'border-input')}>{collect === k && <span className="size-2 rounded-full bg-primary" />}</span>
+        {([
+          ['LINK', 'Send a payment link', canLink ? `Razorpay texts${customer.email.trim() ? ' and emails' : ''} a ${formatINR(net)} link to the customer` : 'Nothing to collect for this exchange'],
+          ['PAID', 'Already paid', 'e.g. UPI transfer you can see'],
+          ['LATER', 'Decide later', 'Lodge now, collect later'],
+        ] as [Collect, string, string][]).map(([k, l, d]) => (
+          <button key={k} type="button" role="radio" aria-checked={payMode === k} disabled={k === 'LINK' && !canLink} onClick={() => setCollect(k)}
+            className={cn('flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50', payMode === k ? 'border-primary bg-accent' : 'border-input enabled:hover:bg-muted')}>
+            <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', payMode === k ? 'border-primary' : 'border-input')}>{payMode === k && <span className="size-2 rounded-full bg-primary" />}</span>
             <span><span className="block text-sm font-medium">{l}</span><span className="block text-xs text-muted-foreground">{d}</span></span>
           </button>
         ))}
       </div>
-      {collect === 'PAID' && <Input className="mt-2" placeholder="Payment reference (optional)" value={paidRef} onChange={(e) => setPaidRef(e.target.value)} />}
+      {payMode === 'PAID' && <Input className="mt-2" placeholder="Payment reference (optional)" value={paidRef} onChange={(e) => setPaidRef(e.target.value)} />}
 
       <Button className="mt-4 w-full" size="lg" disabled={!canSubmit} onClick={submit}>
-        {submitting ? <><Loader2 className="animate-spin" /> Lodging…</> : <>Lodge exchange <ArrowRight /></>}
+        {submitting ? <><Loader2 className="animate-spin" /> {payMode === 'LINK' ? 'Lodging & sending link…' : 'Lodging…'}</> : <>Lodge exchange <ArrowRight /></>}
       </Button>
       {missing.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Still needed: {missing.join(', ')}.</p>}
     </SectionCard>

@@ -73,8 +73,8 @@ export interface Ticket {
   is_paid: boolean;
 
   // New fields for strict flow
-  return_aggregator: 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | null;
-  exchange_aggregator: 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | null;
+  return_aggregator: 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | 'ESHIPZ' | null;
+  exchange_aggregator: 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | 'ESHIPZ' | null;
   return_booked_at: string | null;
   return_received_at: string | null;
   qc_decision: 'APPROVED' | 'DENIED' | null;
@@ -116,6 +116,14 @@ export interface Ticket {
   delivery_charge: number | null;
   qc_checklist: Record<string, boolean> | null;
   qc_photos: string[];
+
+  // Razorpay payment link (sent from the app, settled by the webhook)
+  payment_link_id: string | null;
+  payment_link_url: string | null;
+  payment_link_status: 'created' | 'partially_paid' | 'paid' | 'cancelled' | 'expired' | null;
+  payment_link_amount: number | null;
+  payment_link_sent_at: string | null;
+  razorpay_payment_id: string | null;
 }
 
 export interface TicketEvent {

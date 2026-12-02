@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/api/razorpay-webhook",
+      "destination": "https://krganrlvkxghgmztcong.supabase.co/functions/v1/razorpay-webhook"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

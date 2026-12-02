@@ -1,12 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import {
-  ArrowRight, ChevronLeft, ChevronRight, Copy, ExternalLink, Mail, MessageCircle, MoreHorizontal, Phone, Trash2, AlertTriangle, Undo2,
+  ArrowRight, ChevronLeft, ChevronRight, Copy, Loader2, Mail, MessageCircle, MoreHorizontal, Phone, RefreshCw, Send, Trash2, AlertTriangle, Undo2,
 } from 'lucide-react';
 import Layout from '@/components/Layout';
 import {
-  PageHeader, SectionCard, Stepper, StatusBadge, PaymentBadge, ToneBadge, KV, EmptyState, ConfirmDialog, ProductThumb, formatINR, initials,
+  PageHeader, SectionCard, Stepper, StatusBadge, PaymentBadge, ToneBadge, KV, EmptyState, ConfirmDialog, ProductThumb, CopyText, formatINR, initials,
 } from '@/components/app';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -15,7 +15,7 @@ import { BookShipmentDialog } from '@/components/exchange/BookShipmentDialog';
 import { QcDialog } from '@/components/exchange/QcDialog';
 import { ActivityFeed } from '@/components/exchange/ActivityFeed';
 import { useTicket, useDeleteTicket } from '@/hooks/useTickets';
-import { useExchangeActions, RAZORPAY_LINKS_URL } from '@/hooks/useExchangeActions';
+import { useExchangeActions } from '@/hooks/useExchangeActions';
 import { useProductPrices } from '@/hooks/useProductPrices';
 import { useStaff, useQcPhotoUrls } from '@/hooks/useAppData';
 import { useUser } from '@/contexts/UserContext';
@@ -30,7 +30,14 @@ import { cn } from '@/lib/utils';
 
 const fmt = (d?: string | null) => (d ? format(new Date(d), 'd MMM') : undefined);
 const fmtLong = (d?: string | null) => (d ? format(new Date(d), 'd MMM yyyy, h:mm a') : '—');
-const AGG_LABEL: Record<string, string> = { SHIPROCKET: 'Shiprocket', ITHINK: 'iThink Logistics', SHIPDELIGHT: 'ShipDelight' };
+const AGG_LABEL: Record<string, string> = { SHIPROCKET: 'Shiprocket', ITHINK: 'iThink Logistics', SHIPDELIGHT: 'ShipDelight', ESHIPZ: 'eShipz' };
+const LINK_STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' | 'info' }> = {
+  created: { label: 'Waiting for customer', tone: 'warning' },
+  partially_paid: { label: 'Partly paid', tone: 'warning' },
+  paid: { label: 'Paid', tone: 'success' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+  expired: { label: 'Expired', tone: 'danger' },
+};
 
 /** Old Shopify-created tickets carry machine notes; show them as plain, useful text. */
 function cleanReasonNotes(n?: string | null) {
@@ -94,7 +101,11 @@ export default function ExchangeDetail() {
   const navigate = useNavigate();
   const location = useLocation() as { state?: { ids?: string[]; from?: string } };
   const { toast } = useToast();
-  const { data: ticket, isLoading, error } = useTicket(id);
+  // While a payment link is open, poll so the page flips to "Paid" when Razorpay's webhook settles it.
+  const [polling, setPolling] = useState(false);
+  const { data: ticket, isLoading, error } = useTicket(id, { refetchInterval: polling ? 15_000 : false });
+  useEffect(() => { setPolling(!!ticket && !ticket.is_paid && ticket.payment_link_status === 'created'); }, [ticket]);
+  const [linkBusy, setLinkBusy] = useState<null | 'send' | 'check'>(null);
   const { data: prices } = useProductPrices();
   const { data: products = [] } = useProducts();
   const { data: staff = [] } = useStaff();
@@ -103,7 +114,7 @@ export default function ExchangeDetail() {
   const { user } = useUser();
   const access = useAccess();
   const actAny = access.can('exchanges.act_any');
-  const [dialog, setDialog] = useState<null | 'pay' | 'return' | 'replacement' | 'qc' | 'delete' | 'received' | 'undo'>(null);
+  const [dialog, setDialog] = useState<null | 'pay' | 'link' | 'return' | 'replacement' | 'qc' | 'delete' | 'received' | 'undo'>(null);
 
   const ids = location.state?.ids;
   const pos = ids && id ? ids.indexOf(id) : -1;
@@ -140,6 +151,31 @@ export default function ExchangeDetail() {
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     try { await fn(); toast({ title: ok }); setDialog(null); }
     catch (e) { toast({ title: 'Couldn’t save', description: (e as Error).message, variant: 'destructive' }); throw e; }
+  };
+
+  const mayLink = mayAct && (st.key === 'REQUESTED' || st.key === 'AWAITING_PAYMENT') && !t.is_paid && amounts.net >= 1;
+  const linkOpen = !!t.payment_link_id && t.payment_link_status === 'created';
+  const sameLink = linkOpen && t.payment_link_amount === Math.round(amounts.net * 100) / 100;
+  const phone = displayPhone(t.customer_phone);
+
+  const sendLink = async () => {
+    setLinkBusy('send');
+    try {
+      const r = await actions.sendPaymentLink(t);
+      toast({ title: r.resent ? 'Payment link resent' : 'Payment link sent', description: `${formatINR(r.amount)} · Razorpay sent it to the customer by SMS${t.customer_email ? ' and email' : ''}.` });
+      setDialog(null);
+    } catch (e) {
+      toast({ title: 'Couldn’t send the payment link', description: (e as Error).message, variant: 'destructive' });
+    } finally { setLinkBusy(null); }
+  };
+  const checkLink = async () => {
+    setLinkBusy('check');
+    try {
+      const r = await actions.checkPayment(t);
+      toast(r.paid ? { title: 'Paid', description: 'Payment received. The exchange has moved to the warehouse.' } : { title: LINK_STATUS[r.status]?.label ?? r.status, description: 'Not paid yet.' });
+    } catch (e) {
+      toast({ title: 'Couldn’t check the payment', description: (e as Error).message, variant: 'destructive' });
+    } finally { setLinkBusy(null); }
   };
 
   const primary = (() => {
@@ -190,9 +226,9 @@ export default function ExchangeDetail() {
                     {['RETURN_PENDING', 'RETURN_RECEIVED', 'WAREHOUSE_APPROVED', 'WAREHOUSE_DENIED', 'EXCHANGE_BOOKED'].includes(t.stage) && (actAny || user?.role === 'WAREHOUSE') && (
                       <DropdownMenuItem onClick={() => setDialog('undo')}><Undo2 className="mr-2 size-4" />Undo last step</DropdownMenuItem>
                     )}
-                    {(st.key === 'REQUESTED') && mayAct && (
-                      <DropdownMenuItem onClick={() => { window.open(RAZORPAY_LINKS_URL, '_blank', 'noopener'); run(() => actions.markLinkSent(t), 'Marked as payment link sent').catch(() => {}); }}>
-                        <ExternalLink className="mr-2 size-4" />Send payment link (Razorpay)
+                    {mayLink && (
+                      <DropdownMenuItem onClick={() => setDialog('link')}>
+                        <Send className="mr-2 size-4" />{sameLink ? 'Resend payment link' : 'Send payment link'}
                       </DropdownMenuItem>
                     )}
                     {access.can('exchanges.delete') && (<><DropdownMenuSeparator /><DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('delete')}><Trash2 className="mr-2 size-4" />Delete exchange</DropdownMenuItem></>)}
@@ -240,9 +276,34 @@ export default function ExchangeDetail() {
                     ? `Refund of ${formatINR(t.refund_amount)} ${t.refund_status === 'PROCESSED' ? 'sent' : 'due'}`
                     : `Settled · ${formatINR(t.amount_collected)} collected${t.exchange_completed_at ? ` on ${fmtLong(t.exchange_completed_at)}` : ''}`}
                 </p>
-              ) : st.key === 'AWAITING_PAYMENT' ? (
-                <p className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-xs font-medium text-warning">Payment link sent. Waiting for the customer.</p>
               ) : null}
+              {!t.is_paid && t.payment_link_id && (
+                <div className="mt-3 space-y-2 rounded-lg border border-border px-3 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-medium">Razorpay link{t.payment_link_amount !== null ? ` · ${formatINR(t.payment_link_amount)}` : ''}</p>
+                    <ToneBadge tone={LINK_STATUS[t.payment_link_status ?? '']?.tone ?? 'neutral'}>{LINK_STATUS[t.payment_link_status ?? '']?.label ?? t.payment_link_status ?? 'Unknown'}</ToneBadge>
+                  </div>
+                  {t.payment_link_url && <p className="text-xs"><CopyText value={t.payment_link_url} label="Payment link" className="font-mono" /></p>}
+                  {t.payment_link_sent_at && <p className="text-xs text-muted-foreground">Sent {fmtLong(t.payment_link_sent_at)}. Moves to the warehouse automatically once paid.</p>}
+                  {linkOpen && !sameLink && amounts.net >= 1 && (
+                    <p className="text-xs text-warning">The amount is now {formatINR(amounts.net)}. Send a new link; the old one will be cancelled.</p>
+                  )}
+                </div>
+              )}
+              {(mayLink || (!t.is_paid && t.payment_link_id)) && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {mayLink && (
+                    <Button size="sm" variant={linkOpen ? 'secondary' : 'default'} onClick={() => setDialog('link')} disabled={!!linkBusy}>
+                      <Send /> {sameLink ? 'Resend link' : `Send payment link · ${formatINR(amounts.net)}`}
+                    </Button>
+                  )}
+                  {!t.is_paid && t.payment_link_id && (
+                    <Button size="sm" variant="secondary" onClick={checkLink} disabled={!!linkBusy}>
+                      {linkBusy === 'check' ? <Loader2 className="animate-spin" /> : <RefreshCw />} Check payment
+                    </Button>
+                  )}
+                </div>
+              )}
             </SectionCard>
 
             <SectionCard title="Shipments">
@@ -288,8 +349,8 @@ export default function ExchangeDetail() {
                   </div>
                 </div>
               </div>
-              <KV label="Phone">{displayPhone(t.customer_phone) || <span className="text-muted-foreground">Not recorded</span>}</KV>
-              {t.customer_email && <KV label="Email">{t.customer_email}</KV>}
+              <KV label="Phone">{phone ? <CopyText value={phone} label="Phone" /> : <span className="text-muted-foreground">Not recorded</span>}</KV>
+              {t.customer_email && <KV label="Email"><CopyText value={t.customer_email} label="Email" /></KV>}
               {t.student_name && t.student_name !== 'N/A' && <KV label="Student">{t.student_name}{t.student_grade ? ` · ${t.student_grade}${t.student_section ? `-${t.student_section}` : ''}` : ''}</KV>}
               {t.school_name && t.school_name !== 'Unknown' && <KV label="School">{t.school_name}</KV>}
             </SectionCard>
@@ -335,6 +396,15 @@ export default function ExchangeDetail() {
         confirmLabel={amounts.net >= 0 ? 'Record payment' : 'Record refund due'}
         loading={actions.pending}
         onConfirm={() => run(() => actions.settlePayment(t), amounts.net >= 0 ? 'Payment recorded' : 'Refund marked as due').catch(() => {})}
+      />
+      <ConfirmDialog
+        open={dialog === 'link'}
+        onOpenChange={(o) => !o && setDialog(null)}
+        title={sameLink ? `Resend the ${formatINR(amounts.net)} payment link?` : `Send a payment link for ${formatINR(amounts.net)}?`}
+        description={`Razorpay will text it to ${phone || 'the customer'}${t.customer_email ? ` and email it to ${t.customer_email}` : ''}.${linkOpen && !sameLink ? ` The earlier ${formatINR(t.payment_link_amount ?? 0)} link will be cancelled.` : ''} Once it's paid, the exchange moves to the warehouse automatically.`}
+        confirmLabel={sameLink ? 'Resend link' : 'Send link'}
+        loading={linkBusy === 'send'}
+        onConfirm={sendLink}
       />
       <ConfirmDialog
         open={dialog === 'undo'}

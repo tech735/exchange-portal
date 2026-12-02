@@ -6,9 +6,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 
-export type Aggregator = 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET';
+export type Aggregator = 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | 'ESHIPZ';
 
-const AGGREGATORS: { id: Aggregator; name: string; url: string }[] = [
+const AGGREGATORS: { id: Aggregator; name: string; url: string; only?: 'return' | 'replacement'; hint?: string }[] = [
+  { id: 'ESHIPZ', name: 'eShipz', url: 'https://app.eshipz.com/dashboard/shipments/v2/list/reverse', only: 'return', hint: 'Reverse pickups' },
   { id: 'SHIPROCKET', name: 'Shiprocket', url: 'https://app.shiprocket.in/newlogin?routestate=seller%2Forders' },
   { id: 'ITHINK', name: 'iThink Logistics', url: 'https://my.ithinklogistics.com/v4/order/store-order' },
   { id: 'SHIPDELIGHT', name: 'ShipDelight', url: 'https://app.shipdelight.com/shipments/manage' },
@@ -67,7 +68,7 @@ export function BookShipmentDialog({
         <div className="space-y-2">
           <Label>1 · Courier</Label>
           <div className="grid gap-2">
-            {AGGREGATORS.map((a) => {
+            {AGGREGATORS.filter((a) => !a.only || a.only === kind).map((a) => {
               const on = agg === a.id;
               return (
                 <button
@@ -80,7 +81,7 @@ export function BookShipmentDialog({
                   <span className={cn('grid size-8 place-items-center rounded-md', on ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')}>
                     {on ? <Check className="size-4" /> : <Truck className="size-4" />}
                   </span>
-                  <span className="flex-1 font-medium">{a.name}</span>
+                  <span className="flex-1 font-medium">{a.name}{a.hint && <span className="ml-1.5 text-xs font-normal text-muted-foreground">{a.hint}</span>}</span>
                   <ExternalLink className="size-4 text-faint" />
                 </button>
               );

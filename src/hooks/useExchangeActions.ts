@@ -1,9 +1,14 @@
 import { useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { supabase } from '@/integrations/supabase/client';
 import { useUpdateTicket } from '@/hooks/useTickets';
 import { useProductPrices } from '@/hooks/useProductPrices';
 import { useAppSettings } from '@/hooks/useAppData';
 import { computeExchangeAmounts } from '@/lib/exchangeMath';
+import { functionErrorMessage } from '@/lib/utils';
 import type { Ticket } from '@/types/database';
+
+export interface PaymentLinkResult { id: string; short_url: string; amount: number; resent: boolean }
 
 /**
  * Shared exchange actions so the list, detail page and dashboard queue all
@@ -11,6 +16,7 @@ import type { Ticket } from '@/types/database';
  */
 export function useExchangeActions() {
   const update = useUpdateTicket();
+  const qc = useQueryClient();
   const { data: prices } = useProductPrices();
   const { data: settings } = useAppSettings();
 
@@ -43,13 +49,48 @@ export function useExchangeActions() {
     [amountsFor, update],
   );
 
-  /** Payment link sent (link itself is created in Razorpay for now). */
-  const markLinkSent = useCallback(
-    (t: Ticket) => update.mutateAsync({ id: t.id, status: 'IN_PROCESS', eventType: 'UPDATED' }),
-    [update],
+  const refresh = useCallback(() => {
+    qc.invalidateQueries({ queryKey: ['tickets'] });
+    qc.invalidateQueries({ queryKey: ['ticket'] });
+    qc.invalidateQueries({ queryKey: ['ticket-events'] });
+  }, [qc]);
+
+  const callRazorpay = useCallback(async <T,>(body: Record<string, unknown>, fallback: string): Promise<T> => {
+    const { data, error } = await supabase.functions.invoke('razorpay', { body });
+    if (error) throw new Error(await functionErrorMessage(error, fallback));
+    if (data?.error) throw new Error(String(data.error));
+    return data as T;
+  }, []);
+
+  /**
+   * Create a Razorpay payment link for what the customer owes; Razorpay texts and
+   * emails it to them. Resends the open link when the amount hasn't changed.
+   * The ticket is settled automatically by the razorpay-webhook function once paid.
+   */
+  const sendPaymentLink = useCallback(
+    async (t: Ticket, amount?: number, deliveryCharge?: number) => {
+      const a = amountsFor(t);
+      try {
+        return await callRazorpay<PaymentLinkResult>(
+          { action: 'send-link', ticketId: t.id, amount: amount ?? a.net, deliveryCharge: deliveryCharge ?? a.deliveryCharge },
+          'Couldn’t send the payment link',
+        );
+      } finally { refresh(); }
+    },
+    [amountsFor, callRazorpay, refresh],
   );
 
-  type Agg = 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET';
+  /** Ask Razorpay whether the link was paid (in case the webhook was missed). */
+  const checkPayment = useCallback(
+    async (t: Ticket) => {
+      try {
+        return await callRazorpay<{ status: string; settled: boolean; paid: boolean }>({ action: 'check-link', ticketId: t.id }, 'Couldn’t check the payment');
+      } finally { refresh(); }
+    },
+    [callRazorpay, refresh],
+  );
+
+  type Agg = 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | 'ESHIPZ';
 
   /** Warehouse steps — same fields the old Warehouse page wrote. */
   const bookReturn = useCallback(
@@ -108,8 +149,5 @@ export function useExchangeActions() {
     [update],
   );
 
-  return { amountsFor, settlePayment, markLinkSent, bookReturn, markReceived, recordQc, bookReplacement, stepBack, update, pending: update.isPending };
+  return { amountsFor, settlePayment, sendPaymentLink, checkPayment, bookReturn, markReceived, recordQc, bookReplacement, stepBack, update, pending: update.isPending };
 }
-
-export const RAZORPAY_LINKS_URL =
-  'https://dashboard.razorpay.com/app/paymentlinks';
