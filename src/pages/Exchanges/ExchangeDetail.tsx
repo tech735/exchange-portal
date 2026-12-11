@@ -156,6 +156,13 @@ export default function ExchangeDetail() {
   const mayLink = mayAct && (st.key === 'REQUESTED' || st.key === 'AWAITING_PAYMENT') && !t.is_paid && amounts.net >= 1;
   const linkOpen = !!t.payment_link_id && t.payment_link_status === 'created';
   const sameLink = linkOpen && t.payment_link_amount === Math.round(amounts.net * 100) / 100;
+  // A link is out and still payable: an open Razorpay link, or one sent by hand from the
+  // Razorpay dashboard before links were sent from here (status only, no link id).
+  const linkSent = linkOpen || (st.key === 'AWAITING_PAYMENT' && !t.payment_link_id);
+  const linkDead = !!t.payment_link_id && (t.payment_link_status === 'expired' || t.payment_link_status === 'cancelled');
+  // Offer the main "send" button only when a link is actually needed.
+  const showSendButton = mayLink && (!linkSent || (linkOpen && !sameLink));
+  const sendButtonLabel = linkOpen && !sameLink ? 'Send updated link' : linkDead ? 'Send a new link' : 'Send payment link';
   const phone = displayPhone(t.customer_phone);
 
   const sendLink = async () => {
@@ -228,7 +235,7 @@ export default function ExchangeDetail() {
                     )}
                     {mayLink && (
                       <DropdownMenuItem onClick={() => setDialog('link')}>
-                        <Send className="mr-2 size-4" />{sameLink ? 'Resend payment link' : 'Send payment link'}
+                        <Send className="mr-2 size-4" />{linkSent && (sameLink || !t.payment_link_id) ? 'Resend payment link' : sendButtonLabel}
                       </DropdownMenuItem>
                     )}
                     {access.can('exchanges.delete') && (<><DropdownMenuSeparator /><DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('delete')}><Trash2 className="mr-2 size-4" />Delete exchange</DropdownMenuItem></>)}
@@ -276,6 +283,8 @@ export default function ExchangeDetail() {
                     ? `Refund of ${formatINR(t.refund_amount)} ${t.refund_status === 'PROCESSED' ? 'sent' : 'due'}`
                     : `Settled · ${formatINR(t.amount_collected)} collected${t.exchange_completed_at ? ` on ${fmtLong(t.exchange_completed_at)}` : ''}`}
                 </p>
+              ) : linkSent && !t.payment_link_id ? (
+                <p className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-xs font-medium text-warning">Payment link sent. Waiting for the customer.</p>
               ) : null}
               {!t.is_paid && t.payment_link_id && (
                 <div className="mt-3 space-y-2 rounded-lg border border-border px-3 py-2.5">
@@ -284,17 +293,18 @@ export default function ExchangeDetail() {
                     <ToneBadge tone={LINK_STATUS[t.payment_link_status ?? '']?.tone ?? 'neutral'}>{LINK_STATUS[t.payment_link_status ?? '']?.label ?? t.payment_link_status ?? 'Unknown'}</ToneBadge>
                   </div>
                   {t.payment_link_url && <p className="text-xs"><CopyText value={t.payment_link_url} label="Payment link" className="font-mono" /></p>}
-                  {t.payment_link_sent_at && <p className="text-xs text-muted-foreground">Sent {fmtLong(t.payment_link_sent_at)}. Moves to the warehouse automatically once paid.</p>}
+                  {t.payment_link_sent_at && <p className="text-xs text-muted-foreground">Sent {fmtLong(t.payment_link_sent_at)}.{linkOpen ? ' Moves to the warehouse automatically once paid. To send it again, use ⋯ → Resend payment link.' : ''}</p>}
                   {linkOpen && !sameLink && amounts.net >= 1 && (
-                    <p className="text-xs text-warning">The amount is now {formatINR(amounts.net)}. Send a new link; the old one will be cancelled.</p>
+                    <p className="text-xs text-warning">The amount is now {formatINR(amounts.net)}. Send an updated link; the old one will be cancelled.</p>
                   )}
+                  {linkDead && <p className="text-xs text-warning">This link can no longer be paid. Send a new one to collect {formatINR(amounts.net)}.</p>}
                 </div>
               )}
-              {(mayLink || (!t.is_paid && t.payment_link_id)) && (
+              {(showSendButton || (!t.is_paid && t.payment_link_id)) && (
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {mayLink && (
-                    <Button size="sm" variant={linkOpen ? 'secondary' : 'default'} onClick={() => setDialog('link')} disabled={!!linkBusy}>
-                      <Send /> {sameLink ? 'Resend link' : `Send payment link · ${formatINR(amounts.net)}`}
+                  {showSendButton && (
+                    <Button size="sm" onClick={() => setDialog('link')} disabled={!!linkBusy}>
+                      <Send /> {sendButtonLabel} · {formatINR(amounts.net)}
                     </Button>
                   )}
                   {!t.is_paid && t.payment_link_id && (
