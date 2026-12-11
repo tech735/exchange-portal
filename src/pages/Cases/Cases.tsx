@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { format, formatDistanceToNowStrict } from 'date-fns';
-import { ArrowLeft, CheckCircle2, LifeBuoy, Plus, RotateCcw, Trash2, Truck, ExternalLink } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ChevronDown, Download, LifeBuoy, Plus, RotateCcw, Trash2, Truck, ExternalLink } from 'lucide-react';
 import Layout from '@/components/Layout';
 import { PageHeader, ViewTabs, SearchField, ToneBadge, EmptyState, ConfirmDialog, initials } from '@/components/app';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,8 @@ import { useToast } from '@/hooks/use-toast';
 import { SPECIAL_CASE_TYPE_LABELS, type CaseBoardStage, type SpecialCase, type SpecialCaseType, type Shipment } from '@/types/database';
 import { CaseBoard, BOARD_COLUMNS, type BoardColumn } from './CaseBoard';
 import { cn } from '@/lib/utils';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { exportCasesToExcel, type CaseExportScope } from '@/utils/exportUtils';
 
 type Tab = 'board' | 'open' | 'rto' | 'resolved';
 const TYPE_TONE: Record<SpecialCaseType, 'danger' | 'warning' | 'info' | 'neutral'> = { RTO: 'danger', RETURN: 'warning', EXCHANGE: 'info', OTHER: 'neutral' };
@@ -236,6 +238,19 @@ export default function Cases() {
       toast({ title: `${c.order_name} → ${BOARD_COLUMNS.find((b) => b.key === to)?.title}` });
     } catch (e) { toast({ title: 'Couldn’t move the case', description: (e as Error).message, variant: 'destructive' }); }
   };
+  const [exporting, setExporting] = useState(false);
+  const exportCases = async (scope: CaseExportScope) => {
+    setExporting(true);
+    try {
+      await exportCasesToExcel({
+        cases,
+        scope,
+        stageLabel: (c) => BOARD_COLUMNS.find((b) => b.key === (c.status === 'RESOLVED' ? 'CLOSED' : c.board_stage ?? 'NEW'))?.title ?? '',
+        ownerName: (id) => staff.find((s) => s.id === id)?.full_name ?? '',
+      });
+    } catch (e) { toast({ title: 'Couldn’t export cases', description: (e as Error).message, variant: 'destructive' }); }
+    finally { setExporting(false); }
+  };
   const [q, setQ] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -255,6 +270,7 @@ export default function Cases() {
   }, [list, selected, tab]);
 
   const openCount = cases.filter((c) => c.status === 'OPEN').length;
+  const resolvedCount = cases.length - openCount;
 
   return (
     <Layout>
@@ -262,7 +278,20 @@ export default function Cases() {
         <PageHeader
           title="Cases"
           description="RTOs, damaged parcels, wrong deliveries and anything else that needs follow-up"
-          actions={<Button onClick={() => { setNewStage('NEW'); setCreating(true); }}><Plus /> Log a case</Button>}
+          actions={<>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="secondary" disabled={isLoading || exporting || cases.length === 0}><Download /> {exporting ? 'Exporting…' : 'Export'}<ChevronDown /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled={openCount === 0} onClick={() => exportCases('open')}>Export open cases ({openCount})</DropdownMenuItem>
+                <DropdownMenuItem disabled={resolvedCount === 0} onClick={() => exportCases('resolved')}>Export resolved cases ({resolvedCount})</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => exportCases('all')}>Export all ({cases.length})</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button onClick={() => { setNewStage('NEW'); setCreating(true); }}><Plus /> Log a case</Button>
+          </>}
         />
         <ViewTabs
           views={[{ id: 'board', label: 'Board' }, { id: 'open', label: 'Open', count: openCount }, { id: 'rto', label: 'RTO', count: rtos.length }, { id: 'resolved', label: 'Resolved' }]}

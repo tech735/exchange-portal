@@ -48,4 +48,4 @@ use `Select` or `DropdownMenu` + `Button variant="secondary"` with `<ChevronDown
 
 ## Routes
 `/dashboard`, `/exchanges`, `/exchanges/new`, `/exchanges/:id`, `/orders`, `/warehouse`,
-`/shipments`, `/cases`, `/finance`, `/users`, `/settings`. Link to tickets with `/exchanges/:id`.
+`/shipments`, `/cases`, `/finance`, `/stock` (admins), `/users`, `/settings`. Link to tickets with `/exchanges/:id`.

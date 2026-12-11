@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fees: { delivery_charge: 150, free_reasons: ['DEFECTIVE', 'WRONG_ITEM'], payment_provider: 'RAZORPAY' },
   qc_checklist: { items: ['Tags attached', 'Unworn & unwashed', 'No stains, tears or damage', 'Correct item and size returned'] },
   role_permissions: DEFAULT_ROLE_PERMISSIONS,
+  stock_locations: { home_id: null, order: [], hidden: [] },
 };
 
 // The new tables are not in the generated Supabase types yet.

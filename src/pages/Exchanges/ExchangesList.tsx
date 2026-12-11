@@ -15,7 +15,7 @@ import { useTickets, useDeleteTicket } from '@/hooks/useTickets';
 import { useExchangeActions } from '@/hooks/useExchangeActions';
 import { useAccess } from '@/hooks/useAccess';
 import { useToast } from '@/hooks/use-toast';
-import { exportTicketsToCSV } from '@/utils/exportUtils';
+import { exportTicketsToExcel } from '@/utils/exportUtils';
 import { getExchangeStatus, slaRemaining, EXCHANGE_QUEUES, OPEN_STATUSES, REQUEST_SOURCE_LABELS, type RequestSource } from '@/lib/exchangeStatus';
 import { REASON_LABELS, type ProductCatalog, type ReasonCode, type Ticket } from '@/types/database';
 import { useProducts } from '@/hooks/useProducts';
@@ -58,6 +58,8 @@ function ItemsCell({ t, products }: { t: Ticket; products: ProductCatalog[] }) {
 export default function ExchangesList() {
   const navigate = useNavigate();
   const { toast } = useToast();
+  const exportRows = (tickets: Ticket[]) => exportTicketsToExcel(tickets)
+    .catch((e) => toast({ title: 'Couldn’t export exchanges', description: (e as Error).message, variant: 'destructive' }));
   const [params, setParams] = useSearchParams();
   const view = (params.get('view') as ViewId) || 'open';
   const q = params.get('q') ?? '';
@@ -185,7 +187,7 @@ export default function ExchangesList() {
           description={isLoading ? 'Loading…' : `${counts.open ?? 0} open · ${atRisk} at risk of SLA breach`}
           actions={
             <>
-              <Button variant="secondary" onClick={() => exportTicketsToCSV(rows)} disabled={!rows.length}><Download /> Export</Button>
+              <Button variant="secondary" onClick={() => exportRows(rows)} disabled={!rows.length}><Download /> Export</Button>
               <Button asChild><Link to="/exchanges/new"><Plus /> New exchange</Link></Button>
             </>
           }
@@ -332,7 +334,7 @@ export default function ExchangesList() {
         {selectedTickets.some(canSettle) && (
           <BulkBarButton onClick={() => setConfirm({ kind: 'pay', tickets: selectedTickets.filter(canSettle) })}><CheckCircle2 /> Mark paid</BulkBarButton>
         )}
-        <BulkBarButton onClick={() => exportTicketsToCSV(selectedTickets)}><Download /> Export</BulkBarButton>
+        <BulkBarButton onClick={() => exportRows(selectedTickets)}><Download /> Export</BulkBarButton>
         {canDelete && <BulkBarButton onClick={() => setConfirm({ kind: 'delete', tickets: selectedTickets })}><Trash2 /> Delete</BulkBarButton>}
       </BulkBar>
 

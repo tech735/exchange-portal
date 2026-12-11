@@ -6,6 +6,7 @@ import {
   Truck,
   LifeBuoy,
   IndianRupee,
+  Boxes,
   Users,
   Settings,
 } from 'lucide-react';
@@ -129,6 +130,8 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/shipments', label: 'Shipments', icon: Truck, permission: 'shipments', section: 'operations' },
   { to: '/cases', label: 'Cases', icon: LifeBuoy, permission: 'cases', section: 'operations' },
   { to: '/finance', label: 'Finance', icon: IndianRupee, permission: 'finance', section: 'operations' },
+  // Admins only for now; restock marks are also admin-only in the database.
+  { to: '/stock', label: 'Stock', icon: Boxes, permission: 'admin', section: 'operations' },
   { to: '/users', label: 'Users & roles', short: 'Users', icon: Users, permission: 'admin', section: 'admin' },
   { to: '/settings', label: 'Settings', icon: Settings, permission: 'admin', section: 'admin' },
 ];

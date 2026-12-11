@@ -11,6 +11,7 @@ import { useTickets } from '@/hooks/useTickets';
 import { useExchangeActions } from '@/hooks/useExchangeActions';
 import { useToast } from '@/hooks/use-toast';
 import { financeTabOf } from '@/pages/Finance/financeUtils';
+import { StockAlert } from '@/pages/Stock/StockAlert';
 import { useUser } from '@/contexts/UserContext';
 import { useAccess } from '@/hooks/useAccess';
 import { getExchangeStatus, slaRemaining, OPEN_STATUSES, type ExchangeStatusKey } from '@/lib/exchangeStatus';
@@ -216,6 +217,8 @@ export default function Dashboard() {
             {can('/exchanges/new') && <Button asChild className="shrink-0 sm:hidden" size="sm" aria-label="New exchange"><Link to="/exchanges/new"><Plus /><span className="hidden min-[360px]:inline">New</span></Link></Button>}
           </div>
         </div>
+
+        {can('/stock') && <StockAlert />}
 
         {/* KPI tiles */}
         <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:gap-4 xl:grid-cols-4">
