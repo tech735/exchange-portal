@@ -38,6 +38,7 @@ export function useProducts(search?: string) {
             id: product.id,
             sku: product.sku,
             product_name: product.product_name,
+            category: product.category ?? null,
             variants,
             variant_skus,
             variant_inventory,
@@ -47,6 +48,7 @@ export function useProducts(search?: string) {
             variant_images: product.variant_images && typeof product.variant_images === 'object' ? product.variant_images : {},
             school_tags: product.school_tags,
             active: product.active,
+            last_synced_at: product.last_synced_at ?? null,
             created_at: product.created_at,
           } as ProductCatalog;
         });

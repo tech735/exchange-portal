@@ -523,6 +523,87 @@ serve(async (req) => {
             });
         }
 
+        // ─────────────────────────────────────────────
+        // ACTION: getStockByLocation  (admins only; read-only)
+        // Stock per variant SKU at every active Shopify location, for the Stock
+        // page's store-to-store restock suggestions. Uses the same 10-minute
+        // product/inventory caches as syncProducts; forceRefresh bypasses them.
+        // Returns only location names/cities and quantities, no customer data.
+        // ─────────────────────────────────────────────
+        if (action === 'getStockByLocation') {
+            const adminDenied = await requireCaller(req, 'admin', corsHeaders);
+            if (adminDenied) return adminDenied;
+
+            type Variant = { sku?: string | null; inventory_item_id?: number };
+            type Product = { variants?: Variant[] };
+            type Location = { id: number; name: string; city?: string | null; active?: boolean; legacy_primary?: boolean };
+
+            const productsCacheKey = `shopify:products:${storeKey}`;
+            let products: Product[] | null = forceRefresh ? null : await redis.get<Product[]>(productsCacheKey);
+            if (!products) {
+                products = await fetchAllShopifyProducts(cleanStoreUrl, shopifyAccessToken);
+                await redis.set(productsCacheKey, products, TTL_PRODUCTS);
+            }
+
+            const locationsCacheKey = `shopify:locations:${storeKey}`;
+            let locations: Location[] | null = forceRefresh ? null : await redis.get<Location[]>(locationsCacheKey);
+            if (!locations) {
+                const res = await fetch(`https://${cleanStoreUrl}/admin/api/2024-01/locations.json`, {
+                    headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': shopifyAccessToken },
+                });
+                if (!res.ok) {
+                    return new Response(JSON.stringify({ error: `Shopify API error: ${await res.text()}` }), {
+                        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+                        status: res.status,
+                    });
+                }
+                locations = (await res.json()).locations || [];
+                await redis.set(locationsCacheKey, locations, TTL_LOCATIONS);
+            }
+            const active = locations.filter((l) => l.active !== false);
+
+            // inventory_item_id -> SKU, for variants that have a SKU
+            const skuByItem = new Map<number, string>();
+            for (const p of products) {
+                for (const v of p.variants || []) {
+                    if (v.sku && v.inventory_item_id) skuByItem.set(v.inventory_item_id, v.sku);
+                }
+            }
+
+            const stock: Record<string, Record<string, number>> = {};
+            for (const loc of active) {
+                const cacheKey = `shopify:inventory:${storeKey}:${loc.id}`;
+                const cached = forceRefresh ? null : await redis.get<Record<string, number>>(cacheKey);
+                let levels: Map<number, number>;
+                if (cached) {
+                    levels = new Map(Object.entries(cached).map(([k, v]) => [Number(k), v]));
+                } else {
+                    levels = await fetchInventoryMapForLocation(cleanStoreUrl, shopifyAccessToken, loc.id);
+                    const obj: Record<string, number> = {};
+                    levels.forEach((qty, id) => { obj[String(id)] = qty; });
+                    await redis.set(cacheKey, obj, TTL_INVENTORY);
+                }
+                levels.forEach((qty, itemId) => {
+                    const sku = skuByItem.get(itemId);
+                    if (!sku) return;
+                    (stock[sku] ??= {})[String(loc.id)] = qty;
+                });
+            }
+
+            const onlineStore = active.find((l) => l.name.toLowerCase().includes('online store'));
+            const defaultHome = (onlineStore || active.find((l) => l.legacy_primary === true) || active[0])?.id ?? null;
+
+            return new Response(JSON.stringify({
+                locations: active.map((l) => ({ id: String(l.id), name: l.name, city: l.city || null })),
+                default_home_id: defaultHome === null ? null : String(defaultHome),
+                stock,
+                fetched_at: new Date().toISOString(),
+            }), {
+                headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+                status: 200,
+            });
+        }
+
         return new Response(JSON.stringify({ error: 'Invalid action' }), {
             headers: { ...corsHeaders, 'Content-Type': 'application/json' },
             status: 400,

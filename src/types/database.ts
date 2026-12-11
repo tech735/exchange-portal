@@ -228,6 +228,20 @@ export interface SpecialCase {
   updated_at: string;
 }
 
+export interface StockReminder {
+  id: string;
+  variant_sku: string;
+  product_name: string;
+  variant: string | null;
+  note: string | null;
+  remind_on: string | null; // yyyy-MM-dd
+  created_by: string | null;
+  created_by_name: string | null;
+  created_at: string;
+  done_at: string | null;
+  done_by_name: string | null;
+}
+
 export interface CaseUpdate {
   id: string;
   case_id: string;
@@ -255,11 +269,19 @@ export interface QcChecklistSettings {
   items: string[];
 }
 
+/** Stock page: the home store and the order to restock from (nearest first). Shopify location ids. */
+export interface StockLocationSettings {
+  home_id: string | null;
+  order: string[];
+  hidden: string[];
+}
+
 export interface AppSettings {
   exchange_policy: ExchangePolicySettings;
   fees: FeeSettings;
   qc_checklist: QcChecklistSettings;
   role_permissions: RolePermissions;
+  stock_locations: StockLocationSettings;
 }
 
 export const SPECIAL_CASE_TYPE_LABELS: Record<SpecialCaseType, string> = {

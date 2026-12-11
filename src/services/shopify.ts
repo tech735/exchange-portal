@@ -75,6 +75,21 @@ export interface ShopifyOrder {
     }>;
 }
 
+export interface ShopifyLocation {
+    id: string;
+    name: string;
+    city: string | null;
+}
+
+export interface LocationStock {
+    locations: ShopifyLocation[];
+    /** The location the product sync reads (name contains "Online store"). */
+    default_home_id: string | null;
+    /** variant SKU -> location id -> available */
+    stock: Record<string, Record<string, number>>;
+    fetched_at: string;
+}
+
 export interface SyncResult {
     success: boolean;
     synced: number;
@@ -135,12 +150,25 @@ export const shopifyService = {
     },
 
     /**
+     * Stock per variant SKU at every active Shopify location (admins only).
+     * Throws 'Invalid action' until the updated shopify function is deployed.
+     */
+    async getStockByLocation(forceRefresh = false): Promise<LocationStock> {
+        const { data, error } = await supabase.functions.invoke('shopify', {
+            body: { action: 'getStockByLocation', forceRefresh },
+        });
+        if (error) throw new Error(error.message || 'Failed to load stock by location');
+        if (data?.error) throw new Error(data.error);
+        return data as LocationStock;
+    },
+
+    /**
      * Sync the entire Shopify product catalogue into the product_catalog table.
      * Returns a summary of how many products were synced/deactivated.
      */
-    async syncProducts(): Promise<SyncResult> {
+    async syncProducts(forceRefresh = false): Promise<SyncResult> {
         const { data, error } = await supabase.functions.invoke('shopify', {
-            body: { action: 'syncProducts' },
+            body: { action: 'syncProducts', forceRefresh },
         });
 
         if (error) {

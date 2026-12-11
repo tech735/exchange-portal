@@ -1,5 +1,5 @@
 import { format, parseISO } from 'date-fns';
-import { type Ticket, DELIVERY_ZONE_LABELS, NOTIFICATION_CHANNEL_LABELS, SHIPMENT_STATUS_LABELS } from '@/types/database';
+import { type Ticket, type SpecialCase, DELIVERY_ZONE_LABELS, NOTIFICATION_CHANNEL_LABELS, SHIPMENT_STATUS_LABELS, SPECIAL_CASE_TYPE_LABELS } from '@/types/database';
 import { type ShopifyOrder } from '@/services/shopify';
 import { DELIVERY_CHECK_LABELS, type DailyReportRow, type ShipmentStats, type TrackedShipment } from '@/lib/shipmentTracking';
 
@@ -300,6 +300,152 @@ export async function exportShipmentsToExcel({
 
   const buffer = await workbook.xlsx.writeBuffer();
   downloadBlob(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${base}.xlsx`);
+}
+
+// Excel stores dates without a timezone; keep the local (IST) calendar day.
+function asDate(value: string | null | undefined) {
+  if (!value) return null;
+  const d = value.length === 10 ? parseISO(value) : new Date(value);
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+}
+
+// Exchanges list as an Excel sheet, newest first. Dates are real Excel dates
+// (not text) so the columns sort and filter by day.
+export async function exportTicketsToExcel(tickets: Ticket[]): Promise<void> {
+  const items = (list: Ticket['return_items']) =>
+    list.map((item) => `${item.product_name} (SKU: ${item.sku}, Size: ${item.size}, Qty: ${item.qty})`).join(' | ');
+  const dateCol = (header: string, key: string) => ({ header, key, width: 14, style: { numFmt: 'dd-mmm-yyyy' } });
+
+  const { default: ExcelJS } = await import('exceljs');
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Exchanges', { views: [{ state: 'frozen', ySplit: 1 }] });
+  sheet.columns = [
+    dateCol('Date', 'created'),
+    { header: 'Ticket ID', key: 'id', width: 14 },
+    { header: 'Order ID', key: 'order', width: 16 },
+    { header: 'Customer Name', key: 'customer', width: 22 },
+    { header: 'Customer Phone', key: 'phone', width: 15 },
+    { header: 'Student Name', key: 'student', width: 20 },
+    { header: 'Student Grade', key: 'grade', width: 12 },
+    { header: 'Student Section', key: 'section', width: 12 },
+    { header: 'School Name', key: 'school', width: 24 },
+    { header: 'Reason Code', key: 'reason', width: 16 },
+    { header: 'Reason Notes', key: 'reasonNotes', width: 30 },
+    { header: 'Stage', key: 'stage', width: 20 },
+    { header: 'Status', key: 'status', width: 12 },
+    { header: 'Return Items', key: 'returnItems', width: 40 },
+    { header: 'Exchange Items', key: 'exchangeItems', width: 40 },
+    { header: 'Notes', key: 'notes', width: 30 },
+    { header: 'SLA Breached', key: 'sla', width: 12 },
+    dateCol('Lodged On', 'lodged'),
+    dateCol('Warehouse Received On', 'received'),
+    dateCol('Warehouse Approved On', 'approved'),
+    dateCol('Exchange Completed On', 'completed'),
+    dateCol('Sent to Invoicing On', 'toInvoicing'),
+    { header: 'Payment Collected', key: 'paid', width: 16 },
+    dateCol('Invoiced On', 'invoiced'),
+    dateCol('Closed On', 'closed'),
+    dateCol('Updated On', 'updated'),
+  ];
+  sheet.addRows([...tickets]
+    .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+    .map((t) => ({
+      created: asDate(t.created_at),
+      id: t.id,
+      order: t.order_id,
+      customer: t.customer_name,
+      phone: t.customer_phone,
+      student: t.student_name || '',
+      grade: t.student_grade || '',
+      section: t.student_section || '',
+      school: t.school_name || '',
+      reason: t.reason_code,
+      reasonNotes: t.reason_notes || '',
+      stage: t.stage,
+      status: t.status,
+      returnItems: items(t.return_items),
+      exchangeItems: items(t.exchange_items),
+      notes: t.notes || '',
+      sla: t.sla_breached ? 'Yes' : 'No',
+      lodged: asDate(t.lodged_at),
+      received: asDate(t.warehouse_received_at),
+      approved: asDate(t.warehouse_approved_at),
+      completed: asDate(t.exchange_completed_at),
+      toInvoicing: asDate(t.sent_to_invoicing_at),
+      paid: t.sent_to_invoicing_at ? 'Yes' : 'No',
+      invoiced: asDate(t.invoicing_done_at),
+      closed: asDate(t.closed_at),
+      updated: asDate(t.updated_at),
+    })));
+  sheet.getRow(1).font = { bold: true };
+  sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF7' } };
+  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: sheet.columns.length } };
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  downloadBlob(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `exchanges-${new Date().toISOString().split('T')[0]}.xlsx`);
+}
+
+// Open cases, resolved cases, or both as separate sheets, newest first. Dates
+// are real Excel dates (not text) so the columns sort and filter by day.
+export type CaseExportScope = 'open' | 'resolved' | 'all';
+
+export async function exportCasesToExcel({
+  cases,
+  scope = 'all',
+  stageLabel,
+  ownerName,
+}: {
+  cases: SpecialCase[];
+  scope?: CaseExportScope;
+  stageLabel: (c: SpecialCase) => string;
+  ownerName: (id: string | null | undefined) => string;
+}): Promise<void> {
+  const { default: ExcelJS } = await import('exceljs');
+  const workbook = new ExcelJS.Workbook();
+  const sorted = [...cases].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const dateCol = (header: string, key: string) => ({ header, key, width: 13, style: { numFmt: 'dd-mmm-yyyy' } });
+
+  const sheets = ([['Open', 'OPEN'], ['Resolved', 'RESOLVED']] as const)
+    .filter(([, status]) => scope === 'all' || status === scope.toUpperCase());
+  for (const [name, status] of sheets) {
+    const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
+    sheet.columns = [
+      dateCol('Date', 'created'),
+      { header: 'Order No.', key: 'order', width: 18 },
+      { header: 'Type', key: 'type', width: 11 },
+      { header: 'Stage', key: 'stage', width: 20 },
+      { header: 'Issue', key: 'issue', width: 40 },
+      { header: 'Next Step / Action Taken', key: 'action', width: 36 },
+      { header: 'Latest Update', key: 'latest', width: 36 },
+      { header: 'AWB No.', key: 'awb', width: 16 },
+      { header: 'Owner', key: 'owner', width: 18 },
+      { header: 'Last Edited By', key: 'editedBy', width: 18 },
+      dateCol('Last Updated', 'updated'),
+      ...(status === 'RESOLVED' ? [dateCol('Resolved On', 'resolved')] : []),
+    ];
+    sheet.addRows(sorted
+      .filter((c) => c.status === status)
+      .map((c) => ({
+        created: asDate(c.created_at),
+        order: c.order_name,
+        type: SPECIAL_CASE_TYPE_LABELS[c.case_type],
+        stage: stageLabel(c),
+        issue: c.issue,
+        action: c.action_taken || '',
+        latest: c.latest_update || '',
+        awb: c.awb_number || '',
+        owner: ownerName(c.owner_id),
+        editedBy: c.updated_by || '',
+        updated: asDate(c.updated_at),
+        resolved: asDate(c.resolved_on),
+      })));
+    sheet.getRow(1).font = { bold: true };
+    sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF7' } };
+    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: sheet.columns.length } };
+  }
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  downloadBlob(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `cases-${scope === 'all' ? '' : `${scope}-`}${new Date().toISOString().split('T')[0]}.xlsx`);
 }
 
 function downloadBlob(blob: Blob, name: string) {

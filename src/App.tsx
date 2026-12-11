@@ -27,6 +27,7 @@ const Warehouse = lazy(() => import('@/pages/Warehouse'));
 const Shipments = lazy(() => import('@/pages/Shipments'));
 const Cases = lazy(() => import('@/pages/Cases/Cases'));
 const Finance = lazy(() => import('@/pages/Finance/Finance'));
+const Stock = lazy(() => import('@/pages/Stock/Stock'));
 const Users = lazy(() => import('@/pages/Users'));
 const Settings = lazy(() => import('@/pages/Settings/Settings'));
 
@@ -103,6 +104,7 @@ const routes: { path: string; element: React.ReactNode; access?: string }[] = [
   { path: '/shipments', element: <Shipments /> },
   { path: '/cases', element: <Cases /> },
   { path: '/finance', element: <Finance /> },
+  { path: '/stock', element: <Stock /> },
   { path: '/users', element: <Users /> },
   { path: '/settings', element: <Settings /> },
 ];
