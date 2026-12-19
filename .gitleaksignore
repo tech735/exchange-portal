@@ -10,6 +10,12 @@ cd22994109fff872db90de737ec68520b8244bdf:debug-tickets.js:generic-api-key:6
 15a2f1d60a9b8d681b0a12f7afabf8b101132d75:NEW-SETUP.md:generic-api-key:34
 15a2f1d60a9b8d681b0a12f7afabf8b101132d75:test-new-connection.js:generic-api-key:7
 
+# Reviewed 2026-12-11: VITE_SUPABASE_PUBLISHABLE_KEY in .env.example / .env.production
+# (commit 211423c, "stock page design"). Decoded: role "anon", the public key above,
+# not the service role key. These files are meant to hold only public client config.
+211423c222ad442c9af3399991b8af4aade0b7c8:.env.example:jwt:3
+211423c222ad442c9af3399991b8af4aade0b7c8:.env.production:jwt:3
+
 # REAL SECRET: Resend API key (VITE_RESEND_API_KEY) in old .env commits.
 # The repo is public, so this key must be REVOKED in the Resend dashboard.
 # Only after it has been revoked, uncomment the line below so CI stops flagging it.

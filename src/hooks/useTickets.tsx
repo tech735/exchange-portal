@@ -51,8 +51,8 @@ interface UpdateTicketData {
   exchange_awb?: string | null;
   assigned_team?: string;
   eventType?: EventType;
-  return_aggregator?: 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | null;
-  exchange_aggregator?: 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | null;
+  return_aggregator?: 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | 'ESHIPZ' | null;
+  exchange_aggregator?: 'SHIPDELIGHT' | 'ITHINK' | 'SHIPROCKET' | 'ESHIPZ' | null;
   return_booked_at?: string | null;
   return_received_at?: string | null;
   qc_decision?: 'APPROVED' | 'DENIED' | null;
@@ -137,6 +137,12 @@ function mapTicket(data: Record<string, unknown>): Ticket {
     delivery_charge: data.delivery_charge === null || data.delivery_charge === undefined ? null : Number(data.delivery_charge),
     qc_checklist: (data.qc_checklist as Record<string, boolean>) ?? null,
     qc_photos: Array.isArray(data.qc_photos) ? (data.qc_photos as string[]) : [],
+    payment_link_id: data.payment_link_id ? String(data.payment_link_id) : null,
+    payment_link_url: data.payment_link_url ? String(data.payment_link_url) : null,
+    payment_link_status: (data.payment_link_status as Ticket['payment_link_status']) ?? null,
+    payment_link_amount: data.payment_link_amount === null || data.payment_link_amount === undefined ? null : Number(data.payment_link_amount),
+    payment_link_sent_at: data.payment_link_sent_at ? String(data.payment_link_sent_at) : null,
+    razorpay_payment_id: data.razorpay_payment_id ? String(data.razorpay_payment_id) : null,
   };
 }
 
@@ -178,7 +184,7 @@ export function useTickets(filters?: {
   });
 }
 
-export function useTicket(id: string | undefined) {
+export function useTicket(id: string | undefined, opts?: { refetchInterval?: number | false }) {
   return useQuery({
     queryKey: ['ticket', id],
     queryFn: async () => {
@@ -190,6 +196,7 @@ export function useTicket(id: string | undefined) {
     enabled: !!id,
     staleTime: 60 * 1000,
     gcTime: 5 * 60 * 1000,
+    refetchInterval: opts?.refetchInterval,
   });
 }
 

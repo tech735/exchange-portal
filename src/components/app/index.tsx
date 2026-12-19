@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
-import { Check, ChevronRight, Package, Search, X } from 'lucide-react';
+import { Check, ChevronRight, Copy, Package, Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -396,6 +396,59 @@ export function KV({ label, children, strong }: { label: React.ReactNode; childr
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <span className={cn('min-w-0 text-right break-words', strong ? 'font-semibold text-foreground' : 'text-foreground')}>{children}</span>
     </div>
+  );
+}
+
+/** Copy to the clipboard, with a fallback for plain-http hosts where navigator.clipboard is missing. */
+export async function copyToClipboard(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+
+/**
+ * Text that copies itself on click. Hovering shows the copy icon so it's clear
+ * the value is copyable; after a click the icon turns into a tick for a moment.
+ */
+export function CopyText({ value, children, label = 'Copy', className }: { value: string; children?: React.ReactNode; label?: string; className?: string }) {
+  const [copied, setCopied] = React.useState(false);
+  const timer = React.useRef<number>();
+  React.useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = async () => {
+    if (!(await copyToClipboard(value))) return;
+    setCopied(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      title={copied ? 'Copied' : `${value} · click to copy`}
+      aria-label={copied ? `${label} copied` : `${label} ${value}, click to copy`}
+      className={cn('group relative -mx-1.5 -my-0.5 inline-flex max-w-full min-w-0 items-center rounded-md px-1.5 py-0.5 align-middle transition-colors duration-150 hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', className)}
+    >
+      <span className="min-w-0 truncate">{children ?? value}</span>
+      {/* Icon sits outside the text's box so showing it on hover never reflows or wraps the value */}
+      <span className="pointer-events-none absolute right-full top-1/2 mr-1 -translate-y-1/2">
+        {copied
+          ? <Check className="size-3.5 text-success" strokeWidth={3} />
+          : <Copy className="size-3.5 text-faint opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100" />}
+      </span>
+      <span className="sr-only" aria-live="polite">{copied ? 'Copied' : ''}</span>
+    </button>
   );
 }
 
