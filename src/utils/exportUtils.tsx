@@ -2,6 +2,7 @@ import { format, parseISO } from 'date-fns';
 import { type Ticket, type SpecialCase, DELIVERY_ZONE_LABELS, NOTIFICATION_CHANNEL_LABELS, SHIPMENT_STATUS_LABELS, SPECIAL_CASE_TYPE_LABELS } from '@/types/database';
 import { type ShopifyOrder } from '@/services/shopify';
 import { DELIVERY_CHECK_LABELS, type DailyReportRow, type ShipmentStats, type TrackedShipment } from '@/lib/shipmentTracking';
+import type { StockRow } from '@/lib/stock';
 
 interface ExportData {
   'Ticket ID': string;
@@ -446,6 +447,44 @@ export async function exportCasesToExcel({
 
   const buffer = await workbook.xlsx.writeBuffer();
   downloadBlob(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `cases-${scope === 'all' ? '' : `${scope}-`}${new Date().toISOString().split('T')[0]}.xlsx`);
+}
+
+// Sizes out of stock at the ecom (home) store, with every other outlet's stock
+// alongside, nearest first. Outlets that have it are shaded green.
+export async function exportOutOfStockToExcel({ rows, stores }: {
+  rows: StockRow[];
+  /** Other outlets, nearest first; empty when other stores' stock isn't loaded. */
+  stores: { id: string; name: string }[];
+}): Promise<void> {
+  const { default: ExcelJS } = await import('exceljs');
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Out of stock', { views: [{ state: 'frozen', xSplit: 2, ySplit: 1 }] });
+  sheet.columns = [
+    { header: 'Title', key: 'title', width: 44 },
+    { header: 'SKU', key: 'sku', width: 20 },
+    { header: 'In stock in Ecom', key: 'home', width: 16 },
+    ...stores.map((s) => ({ header: s.name, key: `loc_${s.id}`, width: Math.min(Math.max(s.name.length + 2, 12), 28) })),
+  ];
+  const sorted = [...rows].sort((a, b) => a.category.localeCompare(b.category) || a.productName.localeCompare(b.productName) || a.position - b.position);
+  for (const r of sorted) {
+    const at = new Map(r.stores.map((s) => [s.id, s.stock]));
+    const row = sheet.addRow({
+      title: r.variant && r.variant !== 'Standard' ? `${r.productName} - ${r.variant}` : r.productName,
+      sku: r.sku,
+      home: r.stock,
+      ...Object.fromEntries(stores.map((s) => [`loc_${s.id}`, at.get(s.id) ?? 0])),
+    });
+    row.getCell('home').font = { color: { argb: 'FFC0392B' }, bold: true };
+    for (const s of stores) {
+      if ((at.get(s.id) ?? 0) > 0) row.getCell(`loc_${s.id}`).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE3F4E8' } };
+    }
+  }
+  sheet.getRow(1).font = { bold: true };
+  sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF7' } };
+  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: sheet.columns.length } };
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  downloadBlob(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `out-of-stock-${new Date().toISOString().split('T')[0]}.xlsx`);
 }
 
 function downloadBlob(blob: Blob, name: string) {

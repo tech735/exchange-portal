@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { format, formatDistanceToNowStrict, parseISO } from 'date-fns';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowRightLeft, ArrowUp, BellRing, CheckCircle2, ChevronRight, Eye, EyeOff, Info, PackageSearch, RefreshCw, Store } from 'lucide-react';
+import { ArrowDown, ArrowRightLeft, ArrowUp, BellRing, CheckCircle2, ChevronRight, Download, Eye, EyeOff, Info, PackageSearch, RefreshCw, Store } from 'lucide-react';
 import Layout from '@/components/Layout';
 import { PageHeader, ViewTabs, SearchField, ToneBadge, EmptyState, KpiCard, RowSkeleton } from '@/components/app';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ import { shopifyService, type LocationStock, type ShopifyLocation } from '@/serv
 import { buildStockRows, groupStockRows, storeLayout, LOW_STOCK_LIMIT, type StockRow, type StoreLayout } from '@/lib/stock';
 import type { StockLocationSettings } from '@/types/database';
 import { cn } from '@/lib/utils';
+import { exportOutOfStockToExcel } from '@/utils/exportUtils';
 
 // transfer/reorder/everywhere need every store's stock; restock is the fallback without it.
 type Tab = 'transfer' | 'reorder' | 'everywhere' | 'restock' | 'due' | 'all';
@@ -255,6 +256,16 @@ export default function Stock() {
     } catch (e) { toast({ title: 'Couldn’t refresh stock', description: (e as Error).message, variant: 'destructive' }); }
     finally { setSyncing(false); }
   };
+  const [exporting, setExporting] = useState(false);
+  // Every size out of stock at the ecom store (ignores the tab and search).
+  const exportOut = async () => {
+    setExporting(true);
+    try {
+      await exportOutOfStockToExcel({ rows: rows.filter((r) => r.state === 'out'), stores: layout.others });
+      if (!live) toast({ title: 'Exported without other outlets', description: 'Other stores’ stock isn’t available yet, so only the ecom stock is in the file.' });
+    } catch (e) { toast({ title: 'Couldn’t export', description: (e as Error).message, variant: 'destructive' }); }
+    finally { setExporting(false); }
+  };
   const done = async (row: StockRow) => {
     try { await restocked.mutateAsync(row.reminder!.id); toast({ title: `${row.productName}${row.variant ? ` · ${row.variant}` : ''} restocked` }); }
     catch (e) { toast({ title: 'Couldn’t save', description: (e as Error).message, variant: 'destructive' }); }
@@ -304,7 +315,10 @@ export default function Stock() {
             : `Shopify Online store stock by category, article and size. Red means ${LOW_STOCK_LIMIT} or fewer left, or marked for restock.`}
           actions={
             <div className="flex flex-col items-start gap-1 sm:items-end">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" onClick={exportOut} disabled={loading || exporting || counts.out === 0}>
+                  <Download /> {exporting ? 'Exporting…' : `Export out of stock${loading ? '' : ` (${counts.out})`}`}
+                </Button>
                 {loc?.data && <Button variant="secondary" onClick={() => setStoresOpen(true)}><Store /> Stores</Button>}
                 <Button variant="secondary" onClick={refresh} disabled={syncing}><RefreshCw className={syncing ? 'animate-spin' : undefined} /> {syncing ? 'Refreshing…' : 'Refresh from Shopify'}</Button>
               </div>
